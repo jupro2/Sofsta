@@ -83,8 +83,8 @@ async function handleDelete(modeId: string) {
 
 <template>
   <section aria-label="启动模式" :class="{ 'quick-modes': !editable }">
-    <div class="mode-label">启动模式 <span>{{ store.modes.length }} 个场景</span></div>
-    <div ref="strip" class="glass-panel mode-strip">
+    <p v-if="!store.modes.length && !editable" class="mode-empty">在设置中配置模式</p>
+    <div ref="strip" class="mode-strip" :class="{ 'glass-panel': editable }">
       <div
         v-for="mode in store.modes"
         :key="mode.id"
@@ -93,10 +93,17 @@ async function handleDelete(modeId: string) {
         :style="{ '--mode-accent': mode.color }"
       >
         <button type="button" class="mode-select" :aria-pressed="store.activeModeId === mode.id" @click="store.setActiveMode(mode.id)">
-          <span class="text-base" aria-hidden="true">{{ mode.icon_emoji }}</span>
+          <span v-if="editable" class="text-base" aria-hidden="true">{{ mode.icon_emoji }}</span>
+          <span v-else class="mode-color-dot" aria-hidden="true"></span>
           <span class="mode-name" :title="mode.name">{{ mode.name }}</span>
-          <span v-if="store.runtimeStatus?.modes.some((running) => running.id === mode.id)" class="running-mode-marker">当前</span>
-          <span v-if="mode.auto_start" class="auto-indicator" title="此模式已开启开机自启"><span class="sr-only">开机自启</span></span>
+          <span v-if="!store.runtimeError && store.runtimeStatus?.modes.some((running) => running.id === mode.id && running.process_count > 0)" class="running-mode-marker" title="运行中">
+            <template v-if="editable">运行中</template>
+            <template v-else>
+              <svg class="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3.5 8 3 3 6-6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+              <span class="sr-only">运行中</span>
+            </template>
+          </span>
+          <span v-if="editable && mode.auto_start" class="auto-indicator" title="此模式已开启开机自启"><span class="sr-only">开机自启</span></span>
         </button>
         <div v-if="editable && store.activeModeId === mode.id" class="mode-actions">
           <button type="button" @click="openEditModal(mode.id)" :disabled="store.operationBusy" class="icon-button" title="编辑模式" aria-label="编辑模式">
@@ -140,7 +147,7 @@ async function handleDelete(modeId: string) {
         <div class="mode-preview" :style="{ borderColor: formColor + '35' }">
           <span class="text-xl" aria-hidden="true">{{ formEmoji }}</span>
           <span class="text-sm font-medium">{{ formName || "你的新模式" }}</span>
-          <span class="ml-auto text-xs text-slate-500">预览</span>
+          <span class="ml-auto text-xs text-muted">预览</span>
         </div>
         <div class="flex justify-end gap-2 pt-1">
           <button type="button" @click="showModal = false" class="glass-button glass-button--quiet">取消</button>

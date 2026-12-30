@@ -1,6 +1,6 @@
 {
   "productName": "Sofsta",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "identifier": "com.autostart.manager",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -12,12 +12,15 @@
     "windows": [
       {
         "title": "Sofsta",
-        "width": 380,
-        "height": 340,
-        "resizable": true,
+        "width": 320,
+        "height": 270,
+        "resizable": false,
         "center": true,
-        "minWidth": 320,
-        "minHeight": 260
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "maximizable": false
       }
     ],
     "security": {

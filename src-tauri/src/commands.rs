@@ -22,24 +22,10 @@ pub fn set_exit_delay(minutes: u32) -> Result<(), String> {
 /// 设置是否开机自启动（总开关）
 #[command]
 pub fn set_auto_start(enabled: bool) -> Result<(), String> {
-    let mut config = AppConfig::load();
+    let previous = AppConfig::load();
+    let mut config = previous.clone();
     config.auto_start_enabled = enabled;
-
-    if enabled {
-        autostart::register_autostart()?;
-    } else {
-        autostart::unregister_autostart()?;
-    }
-
-    config.save()
-}
-
-/// 设置是否静默启动
-#[command]
-pub fn set_silent_launch(enabled: bool) -> Result<(), String> {
-    let mut config = AppConfig::load();
-    config.silent_launch = enabled;
-    config.save()
+    autostart::save_startup_config(&previous, &config, false)
 }
 
 // ───────────────────────── 模式管理 ─────────────────────────

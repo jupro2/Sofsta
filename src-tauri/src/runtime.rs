@@ -41,8 +41,15 @@ impl Default for RuntimeState {
 
 #[derive(Debug, Default, Serialize)]
 pub struct RuntimeStatus {
-    pub modes: Vec<RunningMode>,
+    pub modes: Vec<ModeStatus>,
     pub managed_app_count: usize,
+    pub process_count: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ModeStatus {
+    pub id: String,
+    pub name: String,
     pub process_count: usize,
 }
 
@@ -127,7 +134,23 @@ impl RuntimeStore {
 
     fn status(&self) -> RuntimeStatus {
         RuntimeStatus {
-            modes: self.state.modes.clone(),
+            modes: self
+                .state
+                .modes
+                .iter()
+                .map(|mode| ModeStatus {
+                    id: mode.id.clone(),
+                    name: mode.name.clone(),
+                    process_count: self
+                        .state
+                        .apps
+                        .iter()
+                        .filter(|app| app.mode_id == mode.id)
+                        .flat_map(|app| app.processes.iter())
+                        .collect::<HashSet<_>>()
+                        .len(),
+                })
+                .collect(),
             managed_app_count: self.state.apps.len(),
             process_count: self.state.apps.iter().map(|a| a.processes.len()).sum(),
         }

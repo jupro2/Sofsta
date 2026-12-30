@@ -1,7 +1,23 @@
 <script setup lang="ts">
+import { reactive, watch } from "vue";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useAppsStore } from "../stores/apps";
 
 const store = useAppsStore();
+const icons = reactive(new Map<string, string | null>());
+
+watch(() => store.currentApps.map((app) => app.path), async (paths, _, onCleanup) => {
+  if (!isTauri()) return;
+  let cancelled = false;
+  onCleanup(() => { cancelled = true; });
+  for (const path of new Set(paths)) {
+    if (cancelled) break;
+    if (!icons.has(path)) {
+      const icon = await invoke<string | null>("get_app_icon", { path }).catch(() => null);
+      icons.set(path, icon);
+    }
+  }
+}, { immediate: true });
 
 function handleToggle(appId: string, event: Event) {
   const target = event.target as HTMLInputElement;
@@ -28,14 +44,17 @@ function handleDelayChange(appId: string, event: Event) {
     </div>
     <div v-if="store.currentApps.length === 0" class="empty-state">
       <div class="empty-orb" aria-hidden="true"><svg class="h-8 w-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.3" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg></div>
-      <p class="text-sm font-medium text-slate-600">为这个模式添加一些应用</p>
+      <p class="text-sm font-medium text-muted">为这个模式添加一些应用</p>
       <p class="mt-2 text-xs">点击上方「添加程序」，安排你的开机清单</p>
     </div>
     <div v-else class="space-y-2">
       <div v-for="app in store.currentApps" :key="app.id" class="group app-row" :class="{ 'is-disabled': !app.enabled }">
         <div class="app-row-layout">
           <div class="app-summary">
-            <span class="app-avatar" aria-hidden="true">{{ app.name.slice(0, 1).toUpperCase() }}</span>
+            <span class="app-avatar" aria-hidden="true">
+              <img v-if="icons.get(app.path)" :src="icons.get(app.path) ?? undefined" alt="" class="h-6 w-6 object-contain" />
+              <template v-else>{{ app.name.slice(0, 1).toUpperCase() }}</template>
+            </span>
             <div class="min-w-0">
               <span class="app-name" :title="app.name">{{ app.name }}</span>
               <p class="app-path" :title="app.path">{{ app.path }}</p>

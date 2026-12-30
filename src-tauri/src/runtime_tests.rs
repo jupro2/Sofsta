@@ -146,6 +146,7 @@ fn blocked_close_never_launches_target_then_explicit_force_can_finish() {
     assert_eq!(blocked.unclosed, ["office"]);
     assert_eq!(blocked.started, 0);
     assert_eq!(blocked.status.modes[0].id, "office");
+    assert_eq!(blocked.status.modes[0].process_count, 1);
     assert!(!backend
         .events
         .borrow()
@@ -154,6 +155,32 @@ fn blocked_close_never_launches_target_then_explicit_force_can_finish() {
     let forced = switch(&mut store, &game, true, &backend);
     assert!(forced.unclosed.is_empty());
     assert_eq!(forced.started, 1);
+}
+
+#[test]
+fn status_keeps_registered_modes_and_reports_their_process_counts_independently() {
+    let sandbox = Sandbox::new();
+    let office = sandbox.mode("office");
+    let game = sandbox.mode("game");
+    let backend = FakeBackend::default();
+    let mut store = sandbox.store();
+    start(&mut store, &office, &backend);
+    store
+        .run(&game, false, false, true, Duration::ZERO, &backend)
+        .unwrap();
+    backend.processes.borrow_mut().remove(0);
+    store
+        .sync_from_snapshot(&[office, game], &backend.snapshot().unwrap())
+        .unwrap();
+
+    let status = store.status();
+    let counts: Vec<_> = status
+        .modes
+        .iter()
+        .map(|mode| (mode.id.as_str(), mode.process_count))
+        .collect();
+    assert_eq!(counts, [("office", 0), ("game", 1)]);
+    assert_eq!(status.process_count, 1);
 }
 
 #[test]

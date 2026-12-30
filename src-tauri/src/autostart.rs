@@ -1,80 +1,80 @@
-#[cfg(target_os = "windows")]
-use winreg::enums::*;
-#[cfg(target_os = "windows")]
-use winreg::RegKey;
+use crate::config::AppConfig;
+use winreg::{enums::*, RegKey, RegValue};
 
 const REG_KEY_PATH: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const APP_NAME: &str = "Sofsta";
 const LEGACY_APP_NAME: &str = "AutoStartManager";
 
-#[cfg(target_os = "windows")]
-fn remove_entry(key: &RegKey, name: &str) -> Result<(), String> {
-    match key.delete_value(name) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("删除启动项 {} 失败: {}", name, error)),
+fn write_entry(key: &RegKey, name: &str, value: Option<&RegValue>) -> std::io::Result<()> {
+    match value {
+        Some(value) => key.set_raw_value(name, value),
+        None => match key.delete_value(name) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        },
     }
 }
 
-/// 注册开机自启动
-#[cfg(target_os = "windows")]
-pub fn register_autostart() -> Result<(), String> {
-    let exe_path = std::env::current_exe().map_err(|e| format!("获取程序路径失败: {}", e))?;
+fn read_entry(key: &RegKey, name: &str) -> std::io::Result<Option<RegValue>> {
+    match key.get_raw_value(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
 
-    let value = format!("\"{}\" --silent", exe_path.display());
+pub fn save_startup_config(
+    previous: &AppConfig,
+    new: &AppConfig,
+    restoring: bool,
+) -> Result<(), String> {
+    if !restoring
+        && previous.auto_start_enabled == new.auto_start_enabled
+        && previous.desktop.stay_resident == new.desktop.stay_resident
+    {
+        return new.save();
+    }
 
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let run_key = hkcu
-        .open_subkey_with_flags(REG_KEY_PATH, KEY_WRITE)
-        .map_err(|e| format!("打开注册表失败: {}", e))?;
-
-    run_key
-        .set_value(APP_NAME, &value)
-        .map_err(|e| format!("设置注册表值失败: {}", e))?;
-
-    // Only remove the legacy entry after the Sofsta entry has been written successfully.
-    remove_entry(&run_key, LEGACY_APP_NAME)?;
-
+    let enabled = new.auto_start_enabled || new.desktop.stay_resident;
+    let hive = RegKey::predef(HKEY_CURRENT_USER);
+    let key = match hive.open_subkey_with_flags(REG_KEY_PATH, KEY_READ | KEY_WRITE) {
+        Ok(key) => key,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && enabled => hive
+            .create_subkey(REG_KEY_PATH)
+            .map(|(key, _)| key)
+            .map_err(|e| format!("创建登录启动项失败: {e}"))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return if restoring { new.restore() } else { new.save() };
+        }
+        Err(error) => return Err(format!("打开登录启动项失败: {error}")),
+    };
+    let entries = [APP_NAME, LEGACY_APP_NAME].map(|name| read_entry(&key, name));
+    let [current, legacy] = entries;
+    let current = current.map_err(|e| format!("读取登录启动项失败: {e}"))?;
+    let legacy = legacy.map_err(|e| format!("读取旧版登录启动项失败: {e}"))?;
+    let result = (|| {
+        if enabled {
+            let exe = std::env::current_exe().map_err(|e| format!("获取程序路径失败: {e}"))?;
+            key.set_value(APP_NAME, &format!("\"{}\" --login", exe.display()))
+                .map_err(|e| format!("写入登录启动项失败: {e}"))?;
+        } else {
+            write_entry(&key, APP_NAME, None).map_err(|e| format!("删除登录启动项失败: {e}"))?;
+        }
+        write_entry(&key, LEGACY_APP_NAME, None)
+            .map_err(|e| format!("删除旧版登录启动项失败: {e}"))?;
+        if restoring {
+            new.restore()
+        } else {
+            new.save()
+        }
+    })();
+    if let Err(error) = result {
+        let recover_current = write_entry(&key, APP_NAME, current.as_ref());
+        let recover_legacy = write_entry(&key, LEGACY_APP_NAME, legacy.as_ref());
+        return match recover_current.and(recover_legacy) {
+            Ok(()) => Err(error),
+            Err(rollback) => Err(format!("{error}。恢复原登录启动项失败: {rollback}")),
+        };
+    }
     Ok(())
-}
-
-/// 注销开机自启动
-#[cfg(target_os = "windows")]
-pub fn unregister_autostart() -> Result<(), String> {
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let run_key = hkcu
-        .open_subkey_with_flags(REG_KEY_PATH, KEY_WRITE)
-        .map_err(|e| format!("打开注册表失败: {}", e))?;
-
-    remove_entry(&run_key, APP_NAME)?;
-    remove_entry(&run_key, LEGACY_APP_NAME)
-}
-
-/// 检查是否已注册开机自启动
-#[cfg(target_os = "windows")]
-pub fn is_autostart_registered() -> Result<bool, String> {
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let run_key = hkcu
-        .open_subkey_with_flags(REG_KEY_PATH, KEY_READ)
-        .map_err(|e| format!("打开注册表失败: {}", e))?;
-
-    Ok([APP_NAME, LEGACY_APP_NAME]
-        .iter()
-        .any(|name| run_key.get_value::<String, _>(*name).is_ok()))
-}
-
-// 非 Windows 平台的空实现
-#[cfg(not(target_os = "windows"))]
-pub fn register_autostart() -> Result<(), String> {
-    Err("仅支持 Windows 系统".to_string())
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn unregister_autostart() -> Result<(), String> {
-    Err("仅支持 Windows 系统".to_string())
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn is_autostart_registered() -> Result<bool, String> {
-    Ok(false)
 }

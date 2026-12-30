@@ -1,6 +1,8 @@
 mod autostart;
 mod commands;
 mod config;
+mod desktop;
+mod desktop_native;
 mod installed_apps;
 mod launcher;
 mod processes;
@@ -10,24 +12,32 @@ use std::env;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // 检查是否是静默模式（开机自启模式）
-    let silent = env::args().any(|arg| arg == "--silent");
-
-    if silent {
-        // 静默模式：启动所有自启模式的程序，然后定时退出
-        launcher::run_silent_mode();
+    let login = env::args().any(|arg| arg == "--login" || arg == "--silent");
+    let Some(instance) = desktop::Instance::acquire(login).expect("无法初始化 Sofsta 单实例")
+    else {
         return;
-    }
+    };
 
     // 正常模式：显示 GUI
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| desktop::setup(app.handle(), instance, login))
         .invoke_handler(tauri::generate_handler![
             // 配置
             commands::get_config,
             commands::set_exit_delay,
             commands::set_auto_start,
-            commands::set_silent_launch,
+            desktop::desktop_session,
+            desktop::desktop_actions,
+            desktop::keep_desktop_open,
+            desktop::watch_desktop_fullscreen,
+            desktop::exit_desktop,
+            desktop::refresh_tray,
+            desktop::set_desktop_preferences,
+            desktop::list_config_backups,
+            desktop::restore_config_backup,
+            desktop_native::fullscreen_on_panel_monitor,
+            desktop_native::get_app_icon,
             // 模式管理
             commands::add_mode,
             commands::update_mode,

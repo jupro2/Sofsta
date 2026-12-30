@@ -150,20 +150,20 @@ onBeforeUnmount(() => {
             />
             <button type="button" :disabled="loading || busy" @click="refresh" class="glass-button">刷新</button>
           </div>
-          <p v-if="actionError" role="alert" class="text-sm text-red-600">添加失败：{{ actionError }}</p>
-          <p v-if="hasWarnings" role="status" class="text-sm text-amber-700">部分软件未能读取，列表可能不完整。找不到的软件可手动添加。</p>
-          <p role="status" aria-live="polite" class="text-xs text-emerald-700" :class="{ 'sr-only': !lastAdded }">{{ lastAdded }}</p>
+          <p v-if="actionError" role="alert" class="text-sm text-danger">添加失败：{{ actionError }}</p>
+          <p v-if="hasWarnings" role="status" class="text-sm text-warning">部分软件未能读取，列表可能不完整。找不到的软件可手动添加。</p>
+          <p role="status" aria-live="polite" class="text-xs text-success" :class="{ 'sr-only': !lastAdded }">{{ lastAdded }}</p>
         </div>
 
         <div class="picker-list" :aria-busy="loading">
-          <p v-if="loading" role="status" class="py-12 text-center text-sm text-gray-500">正在读取本机软件，请稍候…</p>
+          <p v-if="loading" role="status" class="py-12 text-center text-sm text-muted">正在读取本机软件，请稍候…</p>
           <div v-else-if="scanError" role="alert" class="space-y-3 py-10 text-center text-sm">
-            <p class="text-red-600">{{ scanError }}</p>
-            <button type="button" @click="refresh" class="text-blue-600 hover:underline">重新读取</button>
+            <p class="text-danger">{{ scanError }}</p>
+            <button type="button" @click="refresh" class="text-muted hover:underline">重新读取</button>
           </div>
-          <div v-else-if="filteredApps.length === 0" class="space-y-2 py-12 text-center text-sm text-gray-500">
+          <div v-else-if="filteredApps.length === 0" class="space-y-2 py-12 text-center text-sm text-muted">
             <p>{{ query.trim() ? "没有找到匹配的软件" : "暂未发现可添加的软件" }}</p>
-            <p class="text-xs text-gray-400">可以通过下方按钮手动选择程序文件</p>
+            <p class="text-xs text-muted">可以通过下方按钮手动选择程序文件</p>
           </div>
           <ul v-else class="space-y-2">
             <li v-for="app in filteredApps" :key="JSON.stringify([app.path, app.args])" class="picker-entry">
@@ -185,7 +185,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="dialog-footer">
-          <div class="text-[11px] text-slate-500">
+          <div class="text-[11px] text-muted">
             <p v-if="!loading && !scanError">显示 {{ filteredApps.length }} / {{ apps.length }} 个软件</p>
             <p class="mt-1">部分商店应用及便携软件可能不会显示</p>
           </div>

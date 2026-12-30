@@ -1,7 +1,5 @@
 use crate::config::AppConfig;
 use std::process::Command;
-use std::thread;
-use std::time::Duration;
 
 pub(crate) fn program_command(path: &str, args: &str, working_dir: Option<&str>) -> Command {
     let mut command = Command::new(path);
@@ -21,12 +19,10 @@ pub(crate) fn program_command(path: &str, args: &str, working_dir: Option<&str>)
     command
 }
 
-/// 静默模式：启动所有 auto_start 模式的程序，然后定时退出
-pub fn run_silent_mode() {
-    let config = AppConfig::load();
-
+/// Sequentially launch login modes in the same runtime transaction.
+pub fn launch_login_modes(config: &AppConfig) -> bool {
     if !config.auto_start_enabled {
-        return;
+        return false;
     }
     let modes: Vec<_> = config
         .modes
@@ -34,11 +30,17 @@ pub fn run_silent_mode() {
         .filter(|m| m.auto_start && m.apps.iter().any(|a| a.enabled))
         .collect();
     if modes.is_empty() {
-        return;
+        return false;
     }
+    let mut store = match crate::runtime::RuntimeStore::acquire() {
+        Ok(store) => store,
+        Err(error) => {
+            eprintln!("[Sofsta] {error}");
+            return false;
+        }
+    };
     for mode in modes {
-        let result = crate::runtime::RuntimeStore::acquire()
-            .and_then(|mut store| store.launch_mode(mode, true));
+        let result = store.launch_mode(mode, true);
         match result {
             Ok(report) => {
                 for failure in report.failures {
@@ -49,15 +51,7 @@ pub fn run_silent_mode() {
         }
     }
 
-    // 退出前持续记录子进程；运行记录保存在磁盘，之后打开 GUI 仍能执行切换。
-    let deadline =
-        std::time::Instant::now() + Duration::from_secs(u64::from(config.exit_delay_minutes) * 60);
-    while std::time::Instant::now() < deadline {
-        if let Ok(mut store) = crate::runtime::RuntimeStore::acquire() {
-            let _ = store.sync_current_modes(&config.modes);
-        }
-        thread::sleep(Duration::from_secs(1));
-    }
+    true
 }
 
 #[cfg(all(test, target_os = "windows"))]

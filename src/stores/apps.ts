@@ -37,11 +37,26 @@ export interface AppConfig {
   modes: Mode[];
   exit_delay_minutes: number;
   auto_start_enabled: boolean;
-  silent_launch: boolean;
+  desktop: DesktopPreferences;
+}
+
+export interface DesktopPreferences {
+  stay_resident: boolean;
+  show_badge_on_login: boolean;
+  hide_badge_in_fullscreen: boolean;
+  badge_size_percent: number;
+  badge_opacity_percent: number;
+  collapse_delay_ms: number;
+  shortcut: string;
+}
+
+export interface ConfigBackup {
+  id: string;
+  timestamp_ms: number;
 }
 
 export interface RuntimeStatus {
-  modes: { id: string; name: string }[];
+  modes: { id: string; name: string; process_count: number }[];
   managed_app_count: number;
   process_count: number;
 }
@@ -60,22 +75,24 @@ export const useAppsStore = defineStore("apps", () => {
   const modes = ref<Mode[]>([]);
   const activeModeId = ref<string>("");
   const exitDelayMinutes = ref(5);
-  const autoStartEnabled = ref(true);
-  const silentLaunch = ref(true);
+  const autoStartEnabled = ref(false);
+  const desktopPreferences = ref<DesktopPreferences>({
+    stay_resident: false, show_badge_on_login: false, hide_badge_in_fullscreen: true,
+    badge_size_percent: 100, badge_opacity_percent: 100, collapse_delay_ms: 900, shortcut: "",
+  });
+  const shortcutError = ref("");
   const runtimeStatus = ref<RuntimeStatus | null>(null);
   const runtimeError = ref("");
-  const operationBusy = ref(false);
+  const manualOperationBusy = ref(false);
+  const loginBusy = ref(false);
+  const operationBusy = computed(() => manualOperationBusy.value || loginBusy.value);
   const operationKind = ref<"launch" | "switch" | "test">("launch");
   const operationTargetName = ref("");
   const operationReport = ref<OperationReport | null>(null);
   const operationError = ref("");
   const blockedSwitchModeId = ref("");
-  let runtimeLoading = false;
+  let runtimeLoading: Promise<void> | null = null;
   let runtimeRevision = 0;
-
-  const runningModeLabel = computed(() => runtimeStatus.value?.modes
-    .map((running) => modes.value.find((mode) => mode.id === running.id)?.name ?? running.name)
-    .join("、") || "尚未通过本工具启动模式");
 
   const needsModeSwitch = computed(() => !!activeModeId.value &&
     !!runtimeStatus.value?.modes.some((mode) => mode.id !== activeModeId.value));
@@ -87,22 +104,22 @@ export const useAppsStore = defineStore("apps", () => {
     return error instanceof Error ? error.message : String(error);
   }
 
-  async function loadRuntimeStatus() {
-    if (runtimeLoading || operationBusy.value) return;
+  function loadRuntimeStatus(): Promise<void> {
+    if (operationBusy.value) return Promise.resolve();
+    if (runtimeLoading) return runtimeLoading;
     const revision = runtimeRevision;
-    runtimeLoading = true;
-    try {
-      const status = await invoke<RuntimeStatus>("get_runtime_status");
+    runtimeLoading = invoke<RuntimeStatus>("get_runtime_status").then((status) => {
       if (!status || !Array.isArray(status.modes)) throw new Error("无法读取模式运行状态");
       if (revision === runtimeRevision && !operationBusy.value) {
         runtimeStatus.value = status;
         runtimeError.value = "";
       }
-    } catch (error) {
+    }).catch((error) => {
       if (revision === runtimeRevision && !operationBusy.value) runtimeError.value = errorMessage(error);
-    } finally {
-      runtimeLoading = false;
-    }
+    }).finally(() => {
+      runtimeLoading = null;
+    });
+    return runtimeLoading;
   }
 
   // 当前选中的模式
@@ -120,21 +137,20 @@ export const useAppsStore = defineStore("apps", () => {
 
   // ─────────────────── 加载配置 ───────────────────
 
+  function applyConfig(config: AppConfig) {
+    modes.value = config.modes;
+    exitDelayMinutes.value = config.exit_delay_minutes;
+    autoStartEnabled.value = config.auto_start_enabled;
+    desktopPreferences.value = config.desktop;
+
+    if (!modes.value.some((mode) => mode.id === activeModeId.value)) {
+      activeModeId.value = modes.value[0]?.id || "";
+    }
+  }
+
   async function loadConfig() {
     try {
-      const config = (await invoke("get_config")) as AppConfig;
-      modes.value = config.modes;
-      exitDelayMinutes.value = config.exit_delay_minutes;
-      autoStartEnabled.value = config.auto_start_enabled;
-      silentLaunch.value = config.silent_launch;
-
-      // 如果没有选中模式或选中的模式已不存在，选第一个
-      if (
-        !activeModeId.value ||
-        !modes.value.find((m) => m.id === activeModeId.value)
-      ) {
-        activeModeId.value = modes.value[0]?.id || "";
-      }
+      applyConfig(await invoke<AppConfig>("get_config"));
     } catch (e) {
       console.error("Failed to load config:", e);
     }
@@ -201,6 +217,7 @@ export const useAppsStore = defineStore("apps", () => {
       if (mode) mode.auto_start = enabled;
     } catch (e) {
       console.error("Failed to set mode auto start:", e);
+      throw e;
     }
   }
 
@@ -275,7 +292,7 @@ export const useAppsStore = defineStore("apps", () => {
 
   async function runOperation(modeId: string, kind: "launch" | "switch" | "test", force = false, appId?: string) {
     if (operationBusy.value) return;
-    operationBusy.value = true;
+    manualOperationBusy.value = true;
     runtimeRevision += 1;
     operationKind.value = kind;
     operationTargetName.value = modes.value.find((mode) => mode.id === modeId)?.name ?? "所选模式";
@@ -293,7 +310,7 @@ export const useAppsStore = defineStore("apps", () => {
     } catch (error) {
       operationError.value = errorMessage(error);
     } finally {
-      operationBusy.value = false;
+      manualOperationBusy.value = false;
       runtimeRevision += 1;
       // Refresh after failures too: some old apps may already have exited before an error.
       void loadRuntimeStatus();
@@ -324,30 +341,28 @@ export const useAppsStore = defineStore("apps", () => {
   // ─────────────────── 设置 ───────────────────
 
   async function setExitDelay(minutes: number) {
-    try {
-      await invoke("set_exit_delay", { minutes });
-      exitDelayMinutes.value = minutes;
-    } catch (e) {
-      console.error("Failed to set exit delay:", e);
-    }
+    await invoke("set_exit_delay", { minutes });
+    exitDelayMinutes.value = minutes;
   }
 
   async function setAutoStart(enabled: boolean) {
-    try {
-      await invoke("set_auto_start", { enabled });
-      autoStartEnabled.value = enabled;
-    } catch (e) {
-      console.error("Failed to set auto start:", e);
-    }
+    await invoke("set_auto_start", { enabled });
+    autoStartEnabled.value = enabled;
   }
 
-  async function setSilentLaunch(enabled: boolean) {
-    try {
-      await invoke("set_silent_launch", { enabled });
-      silentLaunch.value = enabled;
-    } catch (e) {
-      console.error("Failed to set silent launch:", e);
-    }
+  async function setDesktopPreferences(preferences: DesktopPreferences) {
+    await invoke("set_desktop_preferences", { preferences });
+    desktopPreferences.value = preferences;
+    shortcutError.value = "";
+  }
+
+  async function restoreConfigBackup(id: string) {
+    applyConfig(await invoke<AppConfig>("restore_config_backup", { id }));
+    shortcutError.value = "";
+    operationReport.value = null;
+    operationError.value = "";
+    blockedSwitchModeId.value = "";
+    void loadRuntimeStatus();
   }
 
   return {
@@ -356,7 +371,9 @@ export const useAppsStore = defineStore("apps", () => {
     activeModeId,
     exitDelayMinutes,
     autoStartEnabled,
-    silentLaunch,
+    desktopPreferences,
+    shortcutError,
+    loginBusy,
     runtimeStatus,
     runtimeError,
     operationBusy,
@@ -365,7 +382,6 @@ export const useAppsStore = defineStore("apps", () => {
     operationReport,
     operationError,
     blockedSwitchModeId,
-    runningModeLabel,
     needsModeSwitch,
     selectedModeIsCurrent,
     // computed
@@ -376,7 +392,8 @@ export const useAppsStore = defineStore("apps", () => {
     loadConfig,
     setExitDelay,
     setAutoStart,
-    setSilentLaunch,
+    setDesktopPreferences,
+    restoreConfigBackup,
     // mode
     setActiveMode,
     addMode,
